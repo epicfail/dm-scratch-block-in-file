@@ -1,0 +1,35 @@
+# Feasibility test of dev-methodology, case A2 (from test a of step 3 of its field test). It
+# replaces the description of the open pull request from a2-target with
+# .github/test-token-edit/description.md, using the GITHUB_TOKEN of this workflow. This branch is
+# never a pull request.
+name: test-token-edit
+on:
+  push:
+    branches: [a2-writer]
+permissions:
+  pull-requests: write
+defaults:
+  run:
+    shell: bash
+jobs:
+  edit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Replace the description with the GITHUB_TOKEN
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git init -q --bare "${RUNNER_TEMP}/branch.git"
+          git -C "${RUNNER_TEMP}/branch.git" fetch -q --depth=1 "https://github.com/${GITHUB_REPOSITORY}" "${GITHUB_SHA}"
+          git -C "${RUNNER_TEMP}/branch.git" show FETCH_HEAD:.github/test-token-edit/description.md > "${RUNNER_TEMP}/description.md"
+          curl -fsS -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:a2-target" \
+            > "${RUNNER_TEMP}/pulls.json"
+          [[ $(jq length "${RUNNER_TEMP}/pulls.json") == 1 ]] || { echo "::error::expected one open pull request"; exit 1; }
+          number="$(jq -e '.[0].number' "${RUNNER_TEMP}/pulls.json")"
+          jq -c -n --rawfile body "${RUNNER_TEMP}/description.md" '{body: $body}' |
+            curl -fsS -X PATCH -H "Authorization: Bearer ${GITHUB_TOKEN}" --data-binary @- \
+              "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/pulls/${number}" > "${RUNNER_TEMP}/edited.json"
+          jq -j '.body' "${RUNNER_TEMP}/edited.json" | cmp -s - "${RUNNER_TEMP}/description.md" ||
+            { echo "::error::the description was not replaced"; exit 1; }
+          jq -r '"pull request #\(.number), head \(.head.sha), edited at \(.updated_at)"' "${RUNNER_TEMP}/edited.json"
