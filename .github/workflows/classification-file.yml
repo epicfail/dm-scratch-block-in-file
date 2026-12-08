@@ -1,0 +1,73 @@
+# Feasibility test of dev-methodology, not a step of its field test: the classification block in a
+# file of the commit instead of the pull request description. The job reads classification.yaml
+# from the head commit of the pull request, as data, and checks it with classify-change verify. In
+# `commit` the block names the first parent of the head, the commit the block was written on. The
+# steps that read the decisions file of main, install the classifier and refuse an event that is no
+# longer current come from classification.yml, the workflow of the pilot; the description is not
+# read.
+name: classification-file
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+permissions:
+  pull-requests: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  classification-file:
+    runs-on: ubuntu-latest
+    env:
+      CLASSIFIER_REPOSITORY: https://github.com/epicfail/dev-methodology
+    steps:
+      - name: Read the decisions file of main
+        run: |
+          echo "decisions.yaml at ${GITHUB_SHA}"
+          git init -q --bare "${RUNNER_TEMP}/main.git"
+          git -C "${RUNNER_TEMP}/main.git" fetch -q --depth=1 "https://github.com/${GITHUB_REPOSITORY}" "${GITHUB_SHA}"
+          git -C "${RUNNER_TEMP}/main.git" show FETCH_HEAD:decisions.yaml > "${RUNNER_TEMP}/decisions.yaml"
+      - name: Install the classifier at rules_version
+        run: |
+          mapfile -t lines < <(grep '^rules_version:' "${RUNNER_TEMP}/decisions.yaml")
+          if [[ ${#lines[@]} -ne 1 || ! ${lines[0]} =~ ^rules_version:\ ([0-9a-f]{40})$ ]]; then
+            echo "::error::decisions.yaml of main must have one line rules_version: with 40 lowercase hexadecimal digits"
+            exit 1
+          fi
+          cargo install --git "${CLASSIFIER_REPOSITORY}" --rev "${BASH_REMATCH[1]}" --locked \
+            --root "${RUNNER_TEMP}/classifier" classify-change
+      - name: Read the head of the pull request from the event
+        run: |
+          jq -e -r '.pull_request.head.sha' "${GITHUB_EVENT_PATH}" > "${RUNNER_TEMP}/head"
+          [[ $(< "${RUNNER_TEMP}/head") =~ ^[0-9a-f]{40}$ ]] || { echo "::error::invalid head commit"; exit 1; }
+      - name: Refuse an event that is no longer current
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          number="$(jq -e '.pull_request.number' "${GITHUB_EVENT_PATH}")"
+          [[ ${number} =~ ^[1-9][0-9]*$ ]] || { echo "::error::invalid pull request number"; exit 1; }
+          curl -fsS -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/pulls/${number}" > "${RUNNER_TEMP}/current.json"
+          jq -e -r '.head.sha' "${RUNNER_TEMP}/current.json" > "${RUNNER_TEMP}/current-head"
+          if ! cmp -s "${RUNNER_TEMP}/head" "${RUNNER_TEMP}/current-head"; then
+            echo "::error::the head changed after this event: a new event runs the check again"
+            exit 1
+          fi
+      - name: Read the block from the head commit
+        run: |
+          head="$(< "${RUNNER_TEMP}/head")"
+          echo "classification.yaml at ${head}"
+          git init -q --bare "${RUNNER_TEMP}/head.git"
+          git -C "${RUNNER_TEMP}/head.git" fetch -q --depth=2 "https://github.com/${GITHUB_REPOSITORY}" "${head}"
+          entry="$(git -C "${RUNNER_TEMP}/head.git" ls-tree "${head}" -- classification.yaml)"
+          if [[ ! ${entry} =~ ^100644\ blob\ ([0-9a-f]{40})$'\t'classification\.yaml$ ]]; then
+            echo "::error::classification.yaml must be a regular file in the head commit"
+            exit 1
+          fi
+          git -C "${RUNNER_TEMP}/head.git" cat-file blob "${BASH_REMATCH[1]}" > "${RUNNER_TEMP}/block.yaml"
+          git -C "${RUNNER_TEMP}/head.git" rev-parse --verify "${head}^1" > "${RUNNER_TEMP}/parent"
+          # verify reads the block from a description, so the file goes inside the fence it expects.
+          { printf '```classification\n'; cat "${RUNNER_TEMP}/block.yaml"; printf '\n```\n'; } > "${RUNNER_TEMP}/description.md"
+      - name: Verify the classification block
+        run: |
+          "${RUNNER_TEMP}/classifier/bin/classify-change" verify --description "${RUNNER_TEMP}/description.md" \
+            --head "$(< "${RUNNER_TEMP}/parent")" --decisions "${RUNNER_TEMP}/decisions.yaml"
