@@ -1,0 +1,28 @@
+# Feasibility test of dev-methodology, case B2: the analogue of A2 for a block in a file. It moves
+# b2-target, the head branch of an open pull request, to ALTERED_COMMIT, using the GITHUB_TOKEN of
+# this workflow. ALTERED_COMMIT is the parent of this branch's commit: it changes only the result in
+# classification.yaml. This branch is never a pull request.
+name: test-token-push
+on:
+  push:
+    branches: [b2-writer]
+permissions:
+  contents: write
+defaults:
+  run:
+    shell: bash
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    env:
+      ALTERED_COMMIT: c77be660cb004ae246533806ce7bcef6fe8654e0
+    steps:
+      - name: Move b2-target to the altered commit with the GITHUB_TOKEN
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          jq -c -n --arg sha "${ALTERED_COMMIT}" '{sha: $sha, force: false}' |
+            curl -fsS -X PATCH -H "Authorization: Bearer ${GITHUB_TOKEN}" --data-binary @- \
+              "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/git/refs/heads/b2-target" > "${RUNNER_TEMP}/ref.json"
+          jq -e -r --arg sha "${ALTERED_COMMIT}" 'select(.object.sha == $sha) | "b2-target at \(.object.sha)"' \
+            "${RUNNER_TEMP}/ref.json" || { echo "::error::b2-target was not moved"; exit 1; }
