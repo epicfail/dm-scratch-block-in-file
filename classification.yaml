@@ -1,7 +1,8 @@
-commit: "a4754d375ec28232c2864975e926ef28288947ec"
+```classification
+commit: "ffd0173df03f51601a70e0388e6b4703bdb788a2"
 rules_version: "cdcf3174153c672c02c7094227a5b6942eac93ec"
 factors:
-  m1: {value: form, provenance: detected, reason: "Adds notes/b1.md, a one-line documentation note"}
+  m1: {value: form, provenance: detected, reason: "Adds notes/b6.md, a one-line documentation note"}
   m2: {value: none, provenance: declared, reason: "No project data is read, written or displayed"}
   m3: {value: revert, provenance: declared, reason: "Only repository files change"}
   m4: {value: none, provenance: detected, reason: "No dependency changes"}
@@ -15,3 +16,4 @@ result:
   effective_level: light
   decisive: [m1, m2, m3, m4, profile]
   licence_decision_required: no
+```
